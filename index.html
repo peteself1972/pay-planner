@@ -80,6 +80,21 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
   <span><span class="sw" style="background:var(--ni)"></span>NI</span>
 </div>
 
+<h2>Actual pay</h2>
+<div class="card">
+  <div class="seg" id="segTY"></div>
+  <div id="actSum" style="margin-top:12px"></div>
+  <div id="actList" style="margin-top:8px"></div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
+    <button class="btn" id="actAdd">Add entry</button>
+    <button class="btn" id="actImp">Import file</button>
+    <button class="btn" id="actExp">Export file</button>
+    <button class="btn" id="actRate">Use latest day rate</button>
+    <input type="file" id="actFile" accept=".json,application/json" hidden>
+  </div>
+  <div id="actForm" hidden style="margin-top:14px"></div>
+</div>
+
 <h2>Saved scenarios</h2>
 <div class="card">
   <div style="display:flex;gap:8px"><input id="scName" placeholder="Name this scenario"><button class="btn pri" id="scSave">Save</button></div>
@@ -153,7 +168,64 @@ function renderSc(){const list=load(SKEY,[]);
   $('scList').querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm('Delete "'+list[+b.dataset.x].name+'"?')){list.splice(+b.dataset.x,1);save(SKEY,list);renderSc();}});}
 $('scSave').onclick=()=>{const name=$('scName').value.trim();if(!name){$('scName').focus();$('scName').placeholder='Enter a name first';return;}
   const list=load(SKEY,[]);const i=list.findIndex(s=>s.name===name);const item={name,st:{...st}};if(i>=0)list[i]=item;else list.push(item);save(SKEY,list);$('scName').value='';renderSc();};
-st={...DEF,...load(KEY,{})};toForm();render();renderSc();
+const AKEY='payplanner.actuals.v1';
+const AF=[['d','Pay date','date'],['src','Source','text'],['days','Days','n'],['rate','Day rate (£)','n'],['pay','Day pay (£)','n'],['travel','Travel (£)','n'],['bonus','Bonus (£)','n'],['bik','Benefit in kind (£)','n'],['exp','Expenses (£)','n'],['ni','NI (£)','n'],['pen','Your pension (£)','n'],['emp','Employer pension (£)','n'],['tax','Tax deducted (£)','n'],['net','Net pay (£)','n']];
+let act=load(AKEY,[]);if(!Array.isArray(act))act=[];
+let ty=null,editIdx=-1;
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+const okDate=d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'');
+function tyOf(d){const[y,m,dd]=d.split('-').map(Number);const s=(m>4||(m===4&&dd>=6))?y:y-1;return s+'-'+String((s+1)%100).padStart(2,'0');}
+const taxable=e=>num(e.pay)+num(e.travel)+num(e.bonus)+num(e.bik);
+const fd=d=>new Date(d+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
+const R=(l,v,c)=>'<div class="row'+(c&&c.b?' b':'')+'"><span>'+l+'</span><span'+(c&&c.cls?' class="'+c.cls+'"':'')+'>'+v+'</span></div>';
+function renderAct(){
+  const tys=[...new Set(act.filter(e=>okDate(e.d)).map(e=>tyOf(e.d)))].sort();
+  if(!tys.length){$('segTY').hidden=true;$('actSum').innerHTML='<div class="note" style="margin:0">No actual pay yet. Import your file or add an entry.</div>';$('actList').innerHTML='';return;}
+  $('segTY').hidden=false;
+  if(!tys.includes(ty))ty=tys[tys.length-1];
+  $('segTY').innerHTML=tys.map(t=>'<button data-v="'+t+'" class="'+(t===ty?'on':'')+'">'+t.replace('-','/')+'</button>').join('');
+  $('segTY').querySelectorAll('button').forEach(b=>b.onclick=()=>{ty=b.dataset.v;renderAct();});
+  const rows=act.map((e,i)=>({e,i})).filter(x=>okDate(x.e.d)&&tyOf(x.e.d)===ty).sort((a,b)=>a.e.d<b.e.d?-1:1);
+  const S=k=>rows.reduce((s,x)=>s+num(x.e[k]),0);
+  const tx=rows.reduce((s,x)=>s+taxable(x.e),0),pen=S('pen'),emp=S('emp'),ded=S('tax');
+  const months=new Set(rows.map(x=>x.e.d.slice(0,7))).size;
+  const yEnd=new Date(+ty.slice(0,4)+1,3,5,23,59);
+  const done=new Date()>yEnd;
+  const estTax=tax(Math.max(0,tx-pen));
+  let h=R('Taxable pay',F(tx),{b:1})+R('Expenses (not taxed)',F(S('exp')))+R('NI paid',F(S('ni')))+R('Your pension',F(pen))+R('Employer pension',F(emp))+R('Total into pension',F(pen+emp),{b:1})+R('Net pay received',F(S('net')))+
+    '<div class="hr"></div>'+R('Tax taken off pay',F(ded))+R(done?'Est. income tax for the year':'Est. income tax on pay so far',F(estTax))+R('Left to pay via Self Assessment',F(Math.max(0,estTax-ded)),{b:1,cls:'warn'});
+  if(!done&&months>0&&months<12){const k=12/months,ptx=tx*k,ppen=pen*k,pt=tax(Math.max(0,ptx-ppen));
+    h+='<div class="hr"></div><div class="note" style="margin:0 0 4px">Projected full year at the same monthly average ('+months+' month'+(months>1?'s':'')+' so far)</div>'+R('Projected taxable pay',F(ptx))+R('Projected income tax',F(pt))+R('Projected pension (you + employer)',F((pen+emp)*k));}
+  h+='<div class="note">Tax estimate uses 2026/27 bands, no other income, and full relief on your own pension contributions. Your actual bill depends on your other income and how your pension relief is claimed; check with your accountant.</div>';
+  $('actSum').innerHTML=h;
+  $('actList').innerHTML=rows.map(x=>{const e=x.e;return '<div class="sc"><div><div class="n">'+fd(e.d)+(e.src?' · '+esc(e.src):'')+'</div><div class="d">'+(num(e.days)?num(e.days)+' days · ':'')+F(taxable(e))+' taxable · '+F(num(e.net))+' net</div></div><button class="btn" data-e="'+x.i+'">Edit</button></div>';}).join('');
+  $('actList').querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>openForm(+b.dataset.e));
+}
+function openForm(i){editIdx=i;const e=i>=0?act[i]:{src:(act.length?act[act.length-1].src:'')};
+  $('actForm').hidden=false;
+  $('actForm').innerHTML='<div style="font-weight:600;margin-bottom:8px">'+(i>=0?'Edit entry':'New entry')+'</div><div class="grid">'+AF.map(([k,l,t])=>'<div><label>'+l+'</label><input id="af_'+k+'" type="'+(t==='n'?'number':t)+'"'+(t==='n'?' inputmode="decimal" step="0.01"':'')+' value="'+esc(e[k])+'"></div>').join('')+'</div>'+
+    '<div class="note">Taxable pay = day pay + travel + bonus + benefit in kind.</div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><button class="btn pri" id="afSave">Save</button><button class="btn" id="afCancel">Cancel</button>'+(i>=0?'<button class="btn" id="afDel">Delete</button>':'')+'</div>';
+  $('afSave').onclick=()=>{const o={};AF.forEach(([k,,t])=>{const v=$('af_'+k).value.trim();o[k]=t==='n'?(v===''?'':parseFloat(v)):v;});
+    if(!okDate(o.d)){$('af_d').focus();return;}
+    if(editIdx>=0)act[editIdx]=o;else act.push(o);save(AKEY,act);ty=tyOf(o.d);closeForm();renderAct();};
+  $('afCancel').onclick=closeForm;
+  if(i>=0)$('afDel').onclick=()=>{if(confirm('Delete the '+fd(act[i].d)+' entry?')){act.splice(i,1);save(AKEY,act);closeForm();renderAct();}};
+  $('actForm').scrollIntoView({behavior:'smooth',block:'nearest'});}
+function closeForm(){editIdx=-1;$('actForm').hidden=true;$('actForm').innerHTML='';}
+$('actAdd').onclick=()=>openForm(-1);
+$('actImp').onclick=()=>$('actFile').click();
+$('actFile').onchange=async ev=>{const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  try{const j=JSON.parse(await f.text());const list=(Array.isArray(j)?j:j.entries||[]).filter(e=>e&&okDate(e.d));
+    if(!list.length){alert('No pay entries found in that file.');return;}
+    if(!confirm('Import '+list.length+' entries? Any entry with the same date and source will be replaced.'))return;
+    list.forEach(n=>{const o={};AF.forEach(([k,,t])=>o[k]=t==='n'?(n[k]===''||n[k]==null?'':num(n[k])):String(n[k]??''));
+      const i=act.findIndex(e=>e.d===o.d&&(e.src||'')===o.src);if(i>=0)act[i]=o;else act.push(o);});
+    save(AKEY,act);ty=null;renderAct();}catch(e){alert('Could not read that file.');}};
+$('actExp').onclick=()=>{const b=new Blob([JSON.stringify({app:'pay-planner',version:1,entries:act},null,1)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='pay-planner-actuals.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);};
+$('actRate').onclick=()=>{const e=act.filter(e=>okDate(e.d)&&num(e.rate)>0).sort((a,b)=>a.d<b.d?-1:1).pop();
+  if(!e){alert('No day rate in your actual pay yet.');return;}st.rate=String(num(e.rate));toForm();persist();window.scrollTo({top:0,behavior:'smooth'});};
+st={...DEF,...load(KEY,{})};toForm();render();renderSc();renderAct();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
