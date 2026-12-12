@@ -62,6 +62,7 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
     <div><label>Days option C</label><input id="d3" type="number" inputmode="numeric"></div>
     <div><label>Annual allowance (£)</label><input id="aa" type="number" inputmode="decimal"></div>
     <div><label>Unused carry-forward (£)</label><input id="cf" type="number" inputmode="decimal" placeholder="0"></div>
+    <div><label>Allowable expenses / year (£)</label><input id="allow" type="number" inputmode="decimal" placeholder="0"></div>
   </div>
   <div style="margin-top:12px"><label>Pay rate to use</label>
     <div class="seg" id="segRate"><button data-v="0">Current rate</button><button data-v="1">With pay rise</button></div></div>
@@ -109,21 +110,21 @@ const PA=12570,BASIC=37700,ADD=125140,PT=12570,UEL=50270;
 function tax(ti){let pa=PA;if(ti>100000)pa=Math.max(0,PA-(ti-100000)/2);const be=pa+BASIC;
   return Math.max(0,Math.min(ti,be)-pa)*.2+Math.max(0,Math.min(ti,ADD)-be)*.4+Math.max(0,ti-ADD)*.45;}
 function ni(g){return g<=PT?0:(Math.min(g,UEL)-PT)*.08+Math.max(0,g-UEL)*.02;}
-function calc(g,targetY,empPct,aa,mode){
+function calc(g,targetY,empPct,aa,mode){const al=num(st.allow);
   const emp=g*empPct/100,n=ni(g);
-  const net=P=>g-tax(g-P)-n-P;
+  const net=P=>g-tax(Math.max(0,g-al-P))-n-P;
   let own=0,short=0;
   if(net(0)<targetY){short=targetY-net(0);}
   else{let lo=0,hi=g;for(let i=0;i<80;i++){const m=(lo+hi)/2;if(net(m)>=targetY)lo=m;else hi=m;}own=lo;}
   if(mode==='cap')own=Math.min(own,Math.max(0,aa-emp));
-  const t=tax(g-own);
-  return{g,emp,own,ni:n,tax:t,net:g-t-n-own,taxNoPen:tax(g),excess:Math.max(0,own+emp-aa),short};
+  const t=tax(Math.max(0,g-al-own));
+  return{g,emp,own,ni:n,tax:t,net:g-t-n-own,taxNoPen:tax(Math.max(0,g-al)),excess:Math.max(0,own+emp-aa),short};
 }
 const $=id=>document.getElementById(id);
 const F=v=>'£'+Math.round(v).toLocaleString('en-GB');
 const KEY='payplanner.v1',SKEY='payplanner.scenarios.v1';
-const DEF={rate:'',rise:'',riseFrom:'',target:'',emp:6,d1:132,d2:150,d3:162,aa:60000,cf:'',useRise:'0',mode:'cap'};
-const FIELDS=['rate','rise','riseFrom','target','emp','d1','d2','d3','aa','cf'];
+const DEF={rate:'',rise:'',riseFrom:'',target:'',emp:6,d1:132,d2:150,d3:162,aa:60000,cf:'',allow:'',useRise:'0',mode:'cap'};
+const FIELDS=['rate','rise','riseFrom','target','emp','d1','d2','d3','aa','cf','allow'];
 let st={...DEF};
 function load(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function save(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
@@ -192,9 +193,10 @@ function renderAct(){
   const months=new Set(rows.map(x=>x.e.d.slice(0,7))).size;
   const yEnd=new Date(+ty.slice(0,4)+1,3,5,23,59);
   const done=new Date()>yEnd;
-  const estTax=tax(Math.max(0,tx-pen));
+  const alY=num(st.allow),alUsed=done?alY:alY*Math.min(months,12)/12;
+  const estTax=tax(Math.max(0,tx-pen-alUsed));
   let h=R('Taxable pay',F(tx),{b:1})+R('Expenses (not taxed)',F(S('exp')))+R('NI paid',F(S('ni')))+R('Your pension',F(pen))+R('Employer pension',F(emp))+R('Total into pension',F(pen+emp),{b:1})+R('Net pay received',F(S('net')))+
-    '<div class="hr"></div>'+R('Tax taken off pay',F(ded))+R(done?'Est. income tax for the year':'Est. income tax on pay so far',F(estTax))+R('Left to pay via Self Assessment',F(Math.max(0,estTax-ded)),{b:1,cls:'warn'});
+    '<div class="hr"></div>'+(alY?R('Allowable expenses'+(done?'':' (share so far)'),F(alUsed)):'')+R('Tax taken off pay',F(ded))+R(done?'Est. income tax for the year':'Est. income tax on pay so far',F(estTax))+R('Left to pay via Self Assessment',F(Math.max(0,estTax-ded)),{b:1,cls:'warn'});
   if(!done&&months>0&&months<12){
     const bySrc={};rows.forEach(x=>{const s=x.e.src||'';(bySrc[s]=bySrc[s]||[]).push(x.e);});
     let ptx=0,ppen=0,pall=0,oneOff=[],riseUsed=false;
@@ -206,9 +208,9 @@ function renderAct(){
       let [y,mo]=ms[m-1].split('-').map(Number),f=0;
       for(let i=0;i<12-m;i++){mo++;if(mo>12){mo=1;y++;}const ym=y+'-'+String(mo).padStart(2,'0');const r=rf&&ym>=rf&&rk!==1;if(r)riseUsed=true;f+=r?rk:1;}
       ptx+=T/m*f;ppen+=P/m*f;pall+=A/m*f;});
-    const pt=tax(Math.max(0,ptx-ppen));
+    const pt=tax(Math.max(0,ptx-ppen-alY));
     h+='<div class="hr"></div><div class="note" style="margin:0 0 4px">Projected full year at the same monthly average ('+months+' month'+(months>1?'s':'')+' so far)'+(riseUsed?', with your '+num(st.rise)+'% pay rise from '+new Date(rf+'-01T12:00:00').toLocaleDateString('en-GB',{month:'short',year:'numeric'}):'')+(oneOff.length?'. One-off pay ('+esc(oneOff.join(', '))+') is counted once, not projected':'')+'</div>'+R('Projected taxable pay',F(ptx))+R('Projected income tax',F(pt))+R('Projected pension (you + employer)',F(pall));}
-  h+='<div class="note">Tax estimate uses 2026/27 bands, no other income, and full relief on your own pension contributions. Your actual bill depends on your other income and how your pension relief is claimed; check with your accountant.</div>';
+  h+='<div class="note">Tax estimate uses 2026/27 bands, your allowable expenses figure, no other income, and full relief on your own pension contributions. Your actual bill depends on your other income and how your pension relief is claimed; check with your accountant.</div>';
   $('actSum').innerHTML=h;
   $('actList').innerHTML=rows.map(x=>{const e=x.e;return '<div class="sc"><div><div class="n">'+fd(e.d)+(e.src?' · '+esc(e.src):'')+'</div><div class="d">'+(num(e.days)?num(e.days)+' days · ':'')+F(taxable(e))+' taxable · '+F(num(e.net))+' net</div></div><button class="btn" data-e="'+x.i+'">Edit</button></div>';}).join('');
   $('actList').querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>openForm(+b.dataset.e));
@@ -228,12 +230,15 @@ $('actAdd').onclick=()=>openForm(-1);
 $('actImp').onclick=()=>$('actFile').click();
 $('actFile').onchange=async ev=>{const f=ev.target.files[0];ev.target.value='';if(!f)return;
   try{const j=JSON.parse(await f.text());const list=(Array.isArray(j)?j:j.entries||[]).filter(e=>e&&okDate(e.d));
-    if(!list.length){alert('No pay entries found in that file.');return;}
-    if(!confirm('Import '+list.length+' entries? Any entry with the same date and source will be replaced.'))return;
+    const sets=(j&&typeof j.settings==='object'&&j.settings)||null,scs=(j&&Array.isArray(j.scenarios))?j.scenarios.filter(x=>x&&x.name&&x.st):[];
+    if(!list.length&&!sets&&!scs.length){alert('No pay entries found in that file.');return;}
+    if(!confirm('Import '+list.length+' pay entries'+(sets?', your figures':'')+(scs.length?' and '+scs.length+' scenarios':'')+'? Entries with the same date and source, your figures and scenarios with the same name will be replaced.'))return;
+    if(sets){Object.keys(DEF).forEach(k=>{if(k in sets)st[k]=String(sets[k]);});toForm();save(KEY,st);render();}
+    if(scs.length){const sl=load(SKEY,[]);scs.forEach(x=>{const it={name:String(x.name),st:{...DEF,...x.st}};const i=sl.findIndex(y=>y.name===it.name);if(i>=0)sl[i]=it;else sl.push(it);});save(SKEY,sl);renderSc();}
     list.forEach(n=>{const o={};AF.forEach(([k,,t])=>o[k]=t==='n'?(n[k]===''||n[k]==null?'':num(n[k])):String(n[k]??''));
       const i=act.findIndex(e=>e.d===o.d&&(e.src||'')===o.src);if(i>=0)act[i]=o;else act.push(o);});
     save(AKEY,act);ty=null;renderAct();}catch(e){alert('Could not read that file.');}};
-$('actExp').onclick=()=>{const b=new Blob([JSON.stringify({app:'pay-planner',version:1,entries:act},null,1)],{type:'application/json'});
+$('actExp').onclick=()=>{const b=new Blob([JSON.stringify({app:'pay-planner',version:2,settings:st,scenarios:load(SKEY,[]),entries:act},null,1)],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='pay-planner-actuals.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);};
 $('actRate').onclick=()=>{const e=act.filter(e=>okDate(e.d)&&num(e.rate)>0).sort((a,b)=>a.d<b.d?-1:1).pop();
   if(!e){alert('No day rate in your actual pay yet.');return;}st.rate=String(num(e.rate));toForm();persist();window.scrollTo({top:0,behavior:'smooth'});};
