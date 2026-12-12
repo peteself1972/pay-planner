@@ -54,6 +54,7 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
   <div class="grid">
     <div><label>Day rate (£)</label><input id="rate" type="number" inputmode="decimal" step="0.01" placeholder="e.g. 1245.10"></div>
     <div><label>Pay rise (%)</label><input id="rise" type="number" inputmode="decimal" step="0.01" placeholder="0"></div>
+    <div><label>Pay rise from (month)</label><input id="riseFrom" type="month" placeholder="2027-01"></div>
     <div><label>Target take-home / month (£)</label><input id="target" type="number" inputmode="decimal" placeholder="e.g. 7000"></div>
     <div><label>Employer pension (%)</label><input id="emp" type="number" inputmode="decimal" step="0.1" placeholder="6"></div>
     <div><label>Days option A</label><input id="d1" type="number" inputmode="numeric"></div>
@@ -121,8 +122,8 @@ function calc(g,targetY,empPct,aa,mode){
 const $=id=>document.getElementById(id);
 const F=v=>'£'+Math.round(v).toLocaleString('en-GB');
 const KEY='payplanner.v1',SKEY='payplanner.scenarios.v1';
-const DEF={rate:'',rise:'',target:'',emp:6,d1:132,d2:150,d3:162,aa:60000,cf:'',useRise:'0',mode:'cap'};
-const FIELDS=['rate','rise','target','emp','d1','d2','d3','aa','cf'];
+const DEF={rate:'',rise:'',riseFrom:'',target:'',emp:6,d1:132,d2:150,d3:162,aa:60000,cf:'',useRise:'0',mode:'cap'};
+const FIELDS=['rate','rise','riseFrom','target','emp','d1','d2','d3','aa','cf'];
 let st={...DEF};
 function load(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function save(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
@@ -159,7 +160,7 @@ function render(){
   $('chart').innerHTML=res.map(r=>'<div class="lbl"><span>'+r.d+' days</span><span>'+F(r.g)+'</span></div><div style="width:'+(r.g/max*100)+'%"><div class="bar" style="margin:0">'+
     [[r.net,'--home'],[r.own,'--pen'],[r.tax,'--tax'],[r.ni,'--ni']].map(x=>'<div style="flex:'+Math.max(x[0],0)+';background:var('+x[1]+')"></div>').join('')+'</div></div>').join('');
 }
-function persist(){save(KEY,st);render();}
+function persist(){save(KEY,st);render();if(typeof renderAct==='function')renderAct();}
 FIELDS.forEach(f=>$(f).addEventListener('input',e=>{st[f]=e.target.value;persist();}));
 [['segRate','useRise'],['segMode','mode']].forEach(([id,k])=>document.querySelectorAll('#'+id+' button').forEach(b=>b.addEventListener('click',()=>{st[k]=b.dataset.v;setSeg(id,b.dataset.v);persist();})));
 function renderSc(){const list=load(SKEY,[]);
@@ -196,11 +197,17 @@ function renderAct(){
     '<div class="hr"></div>'+R('Tax taken off pay',F(ded))+R(done?'Est. income tax for the year':'Est. income tax on pay so far',F(estTax))+R('Left to pay via Self Assessment',F(Math.max(0,estTax-ded)),{b:1,cls:'warn'});
   if(!done&&months>0&&months<12){
     const bySrc={};rows.forEach(x=>{const s=x.e.src||'';(bySrc[s]=bySrc[s]||[]).push(x.e);});
-    let ptx=0,ppen=0,pall=0,oneOff=[];
-    Object.entries(bySrc).forEach(([s,es])=>{const m=new Set(es.map(e=>e.d.slice(0,7))).size;const k=m>=3?12/m:1;if(m<3)oneOff.push(s||'unnamed');
-      es.forEach(e=>{ptx+=taxable(e)*k;ppen+=num(e.pen)*k;pall+=(num(e.pen)+num(e.emp))*k;});});
+    let ptx=0,ppen=0,pall=0,oneOff=[],riseUsed=false;
+    const rf=/^\d{4}-\d{2}$/.test(st.riseFrom||'')?st.riseFrom:'',rk=1+num(st.rise)/100;
+    Object.entries(bySrc).forEach(([s,es])=>{const ms=[...new Set(es.map(e=>e.d.slice(0,7)))].sort(),m=ms.length;
+      const T=es.reduce((a,e)=>a+taxable(e),0),P=es.reduce((a,e)=>a+num(e.pen),0),A=es.reduce((a,e)=>a+num(e.pen)+num(e.emp),0);
+      ptx+=T;ppen+=P;pall+=A;
+      if(m<3){oneOff.push(s||'unnamed');return;}
+      let [y,mo]=ms[m-1].split('-').map(Number),f=0;
+      for(let i=0;i<12-m;i++){mo++;if(mo>12){mo=1;y++;}const ym=y+'-'+String(mo).padStart(2,'0');const r=rf&&ym>=rf&&rk!==1;if(r)riseUsed=true;f+=r?rk:1;}
+      ptx+=T/m*f;ppen+=P/m*f;pall+=A/m*f;});
     const pt=tax(Math.max(0,ptx-ppen));
-    h+='<div class="hr"></div><div class="note" style="margin:0 0 4px">Projected full year at the same monthly average ('+months+' month'+(months>1?'s':'')+' so far)'+(oneOff.length?'. One-off pay ('+esc(oneOff.join(', '))+') is counted once, not projected':'')+'</div>'+R('Projected taxable pay',F(ptx))+R('Projected income tax',F(pt))+R('Projected pension (you + employer)',F(pall));}
+    h+='<div class="hr"></div><div class="note" style="margin:0 0 4px">Projected full year at the same monthly average ('+months+' month'+(months>1?'s':'')+' so far)'+(riseUsed?', with your '+num(st.rise)+'% pay rise from '+new Date(rf+'-01T12:00:00').toLocaleDateString('en-GB',{month:'short',year:'numeric'}):'')+(oneOff.length?'. One-off pay ('+esc(oneOff.join(', '))+') is counted once, not projected':'')+'</div>'+R('Projected taxable pay',F(ptx))+R('Projected income tax',F(pt))+R('Projected pension (you + employer)',F(pall));}
   h+='<div class="note">Tax estimate uses 2026/27 bands, no other income, and full relief on your own pension contributions. Your actual bill depends on your other income and how your pension relief is claimed; check with your accountant.</div>';
   $('actSum').innerHTML=h;
   $('actList').innerHTML=rows.map(x=>{const e=x.e;return '<div class="sc"><div><div class="n">'+fd(e.d)+(e.src?' · '+esc(e.src):'')+'</div><div class="d">'+(num(e.days)?num(e.days)+' days · ':'')+F(taxable(e))+' taxable · '+F(num(e.net))+' net</div></div><button class="btn" data-e="'+x.i+'">Edit</button></div>';}).join('');
