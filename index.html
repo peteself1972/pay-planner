@@ -194,8 +194,13 @@ function renderAct(){
   const estTax=tax(Math.max(0,tx-pen));
   let h=R('Taxable pay',F(tx),{b:1})+R('Expenses (not taxed)',F(S('exp')))+R('NI paid',F(S('ni')))+R('Your pension',F(pen))+R('Employer pension',F(emp))+R('Total into pension',F(pen+emp),{b:1})+R('Net pay received',F(S('net')))+
     '<div class="hr"></div>'+R('Tax taken off pay',F(ded))+R(done?'Est. income tax for the year':'Est. income tax on pay so far',F(estTax))+R('Left to pay via Self Assessment',F(Math.max(0,estTax-ded)),{b:1,cls:'warn'});
-  if(!done&&months>0&&months<12){const k=12/months,ptx=tx*k,ppen=pen*k,pt=tax(Math.max(0,ptx-ppen));
-    h+='<div class="hr"></div><div class="note" style="margin:0 0 4px">Projected full year at the same monthly average ('+months+' month'+(months>1?'s':'')+' so far)</div>'+R('Projected taxable pay',F(ptx))+R('Projected income tax',F(pt))+R('Projected pension (you + employer)',F((pen+emp)*k));}
+  if(!done&&months>0&&months<12){
+    const bySrc={};rows.forEach(x=>{const s=x.e.src||'';(bySrc[s]=bySrc[s]||[]).push(x.e);});
+    let ptx=0,ppen=0,pall=0,oneOff=[];
+    Object.entries(bySrc).forEach(([s,es])=>{const m=new Set(es.map(e=>e.d.slice(0,7))).size;const k=m>=3?12/m:1;if(m<3)oneOff.push(s||'unnamed');
+      es.forEach(e=>{ptx+=taxable(e)*k;ppen+=num(e.pen)*k;pall+=(num(e.pen)+num(e.emp))*k;});});
+    const pt=tax(Math.max(0,ptx-ppen));
+    h+='<div class="hr"></div><div class="note" style="margin:0 0 4px">Projected full year at the same monthly average ('+months+' month'+(months>1?'s':'')+' so far)'+(oneOff.length?'. One-off pay ('+esc(oneOff.join(', '))+') is counted once, not projected':'')+'</div>'+R('Projected taxable pay',F(ptx))+R('Projected income tax',F(pt))+R('Projected pension (you + employer)',F(pall));}
   h+='<div class="note">Tax estimate uses 2026/27 bands, no other income, and full relief on your own pension contributions. Your actual bill depends on your other income and how your pension relief is claimed; check with your accountant.</div>';
   $('actSum').innerHTML=h;
   $('actList').innerHTML=rows.map(x=>{const e=x.e;return '<div class="sc"><div><div class="n">'+fd(e.d)+(e.src?' · '+esc(e.src):'')+'</div><div class="d">'+(num(e.days)?num(e.days)+' days · ':'')+F(taxable(e))+' taxable · '+F(num(e.net))+' net</div></div><button class="btn" data-e="'+x.i+'">Edit</button></div>';}).join('');
